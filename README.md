@@ -37,7 +37,7 @@ python3 -m pip install requests
 Typical run:
 
 ```bash
-.print   --file /path/to/document.pdf
+./print   --file /path/to/document.pdf
 ```
 
 With all options:
@@ -65,7 +65,7 @@ Options overview:
 ## Will this work on a Xerox WorkCentre / “Workstation” laser printer (and others)?
 
 - **Designed for SWS-enabled devices.** This script targets printers that expose the **`/sws/app/print/...`** endpoints (common on many Samsung models and some rebadged devices).
-- **Xerox WorkCentre / VersaLink / AltaLink**: most **do not** expose SWS endpoints, so this exact flow likely **won’t work** out‑of‑the‑box.
+- **Xerox WorkCenter**: Tested and working on WorkCentre 3315 .
   - For Xerox and many other vendors, prefer **IPP** (Internet Printing Protocol), e.g.:
     ```bash
     lp -d <PRINTER_NAME> /path/to/document.pdf
