@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import sys
+from urllib.parse import urlparse
+import requests
+
+ORIENTATION_MAP = {
+    "auto": 0,
+    "portrait": 1,
+    "landscape": 2,
+}
+
+DUPLEX_MAP = {
+    "auto": 0,
+    "off": 1,
+    "long": 2,       # long edge
+    "longedge": 2,
+    "short": 4,      # short edge
+    "shortedge": 4,
+}
+
+def norm_base(url: str) -> str:
+    base = url.rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = "http://" + base
+    return base
+
+def as_int_choice(value, mapping, name):
+    # allow integers directly or friendly strings
+    if isinstance(value, int):
+        return value
+    if value is None:
+        return mapping["auto"]
+    s = str(value).strip().lower()
+    if s.isdigit():
+        return int(s)
+    if s in mapping:
+        return mapping[s]
+    raise ValueError(f"Invalid {name}: {value!r}. Allowed: {list(mapping.keys())} or numeric code.")
+
+def check_success(resp, step_desc: str):
+    if resp.status_code != 200:
+        raise RuntimeError(f"{step_desc} failed: HTTP {resp.status_code}")
+    text = (resp.text or "").strip().lower()
+    # The printer replies with `{success:true}` (not strict JSON).
+    if "success" not in text or "true" not in text:
+        raise RuntimeError(f"{step_desc} returned unexpected body: {resp.text[:200]!r}")
+
+def print_pdf(
+    printer_base_url: str,
+    pdf_path: str,
+    copies: int = 1,
+    orientation="auto",
+    duplex="auto",
+    timeout: int = 30,
+):
+    base = norm_base(printer_base_url)
+    set_info_url = f"{base}/sws/app/print/SetDirectJobInfo.jsp"
+    submit_url   = f"{base}/sws/app/print/SubmitDirectJob.jsp"
+    referer      = f"{base}/sws/index.html"
+
+    if not os.path.isfile(pdf_path):
+        raise FileNotFoundError(f"PDF not found: {pdf_path}")
+    if not pdf_path.lower().endswith(".pdf"):
+        raise ValueError("This endpoint expects a PDF (content-type application/pdf).")
+
+    copies = int(copies)
+    if copies < 1 or copies > 999:
+        raise ValueError("copies must be between 1 and 999.")
+
+    orientation_code = as_int_choice(orientation, ORIENTATION_MAP, "orientation")
+    duplex_code      = as_int_choice(duplex, DUPLEX_MAP, "duplex")
+
+    filename = os.path.basename(pdf_path)
+
+    sess = requests.Session()
+    # Optional: mimic the cookies seen in the HAR; not required on many devices but harmless.
+    host = urlparse(base).hostname or "192.168.11.11"
+    sess.cookies.set("language", "en", domain=host)
+    sess.cookies.set("xuser", "SWS2.0", domain=host)
+
+    common_headers = {
+        "Referer": referer,
+        "User-Agent": "python-requests/print-script",
+        "Accept": "*/*",
+    }
+
+    # 1) tell the printer job options
+    form = {
+        "copies": str(copies),
+        "fileName": filename,
+        "orientation": str(orientation_code),
+        "duplex": str(duplex_code),
+    }
+    r1 = sess.post(set_info_url, data=form, headers=common_headers, timeout=timeout)
+    check_success(r1, "SetDirectJobInfo")
+
+    # 2) upload the PDF as the job payload
+    with open(pdf_path, "rb") as fh:
+        files = {
+            # field name must be file_download per HAR
+            "file_download": (filename, fh, "application/pdf"),
+        }
+        r2 = sess.post(submit_url, files=files, headers=common_headers, timeout=timeout)
+    check_success(r2, "SubmitDirectJob")
+
+    return "OK"
+
+def main():
+    p = argparse.ArgumentParser(description="Send a PDF to a network printer via SWS direct print.")
+    p.add_argument("--printer", default="192.168.11.11",
+                   help="Printer base URL or IP (e.g. http://192.168.11.11 or 192.168.11.11)")
+    p.add_argument("--file", required=True, help="Path to a .pdf file")
+    p.add_argument("--copies", type=int, default=1, help="Number of copies (1-999)")
+    p.add_argument("--orientation", default="auto",
+                   help="auto|portrait|landscape or numeric code (0/1/2)")
+    p.add_argument("--duplex", default="auto",
+                   help="auto|off|long|short (edge) or numeric code (0/1/2/4)")
+    p.add_argument("--timeout", type=int, default=30, help="HTTP timeout in seconds")
+    args = p.parse_args()
+
+    try:
+        result = print_pdf(
+            args.printer, args.file,
+            copies=args.copies,
+            orientation=args.orientation,
+            duplex=args.duplex,
+            timeout=args.timeout,
+        )
+        print(result)
+    except Exception as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
